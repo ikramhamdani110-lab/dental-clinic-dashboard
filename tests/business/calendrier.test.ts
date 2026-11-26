@@ -119,7 +119,10 @@ describe('Rapports — retirés du secrétariat', () => {
    * privé (`/finances`), protégé par une session dédiée au médecin.
    *
    * Ces tests verrouillent la suppression : si quelqu'un réintroduit la page ou
-   * son API, ils échouent.
+   * son API, ils échouent. NB : depuis la mission "ONE offline desktop app",
+   * l'entrée « Finances » existe DANS le rail du bureau, mais elle ouvre une
+   * PORTE à mot de passe (voir `porte-finances.tsx`) — jamais les données
+   * financières elles-mêmes, qui restent derrière la session dédiée.
    */
   it('la page Rapports du secrétariat n’existe plus', () => {
     expect(existe('src/app/(dashboard)/rapports/page.tsx')).toBe(false)
@@ -130,11 +133,18 @@ describe('Rapports — retirés du secrétariat', () => {
     expect(existe('src/app/api/reports/revenue/route.ts')).toBe(false)
   })
 
-  it('aucune navigation du secrétariat ne mène aux finances', () => {
+  it('aucune navigation du secrétariat ne mène aux finances sans mot de passe', () => {
     const rail = lireFichier('src/components/layout/rail-navigation.tsx')
     // On cherche un VRAI lien (`href: '/…'`), pas une simple mention en commentaire.
     expect(/href:\s*'\/rapports'/.test(rail)).toBe(false)
-    expect(/href:\s*'\/finances'/.test(rail)).toBe(false)
+    // Finances est RÉAPPARU par décision du cabinet (mission "ONE offline app")
+    // mais UNIQUEMENT derrière la porte à mot de passe financier :
+    // `/finances` du rail pointe vers l'écran de vérification
+    // `(dashboard)/finances`, JAMAIS directement vers l'espace financier.
+    expect(/href:\s*'\/porte-finances'/.test(rail)).toBe(true)
+    const porte = lireFichier('src/components/finances/porte-finances.tsx')
+    expect(porte).toContain("requeteApi('/api/finances/acces'")
+    expect(porte).toContain("requeteApi('/api/finances/acces/mot-de-passe'")
   })
 
   it('les clés de traduction FR et AR du calendrier existent', () => {
