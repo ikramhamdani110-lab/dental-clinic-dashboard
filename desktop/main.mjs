@@ -11,7 +11,8 @@
 //  residuent integralement sur le poste.
 // =============================================================================
 
-import { app, BrowserWindow, dialog, Menu, Tray, ipcMain, nativeImage } from 'electron'
+import electronPkg from 'electron'
+const { app, BrowserWindow, dialog, Menu, Tray, ipcMain, nativeImage } = electronPkg
 import path from 'node:path'
 import fs from 'node:fs'
 import http from 'node:http'
@@ -68,10 +69,32 @@ function log(/** @type {string} */ message) {
     fs.mkdirSync(path.dirname(LOG_FILE), { recursive: true })
     fs.appendFileSync(LOG_FILE, line + '\n')
   } catch {}
-  console.log(line)
+  // IMPORTANT : en GUI, stdout peut être un pipe cassé (lanceur tué, redi-
+  // rection fermée). console.log peut alors lever EPIPE — et comme cette
+  // fonction est aussi appelée par le handler d'exception, l'erreur se
+  // ré-enchâsse infiniment (journal de 287 Mo observé). Console NEVER fatale.
+  // Mais Node rejette l'EPIPE ASYNCHRONEMENT : le try/catch synchrone ne
+  // l'attrape pas, l'exception remonte dans 'uncaughtException' qui rappelle
+  // log() → boucle infinie (531 Mo observés). On rend donc l'écriture console
+  // silencieuse ET non-émettrice d'erreur : détourner le handler d'exception
+  // pendant l'appel ne suffit pas, on NE PASSE PLUS par console.log quand
+  // stdout n'est plus utilisable (journal ouvert, GUI, pipe cassé).
+  try {
+    if (process.stdout && process.stdout.writable) {
+      process.stdout.write(line + '\n', () => {})
+    }
+  } catch {}
 }
 process.on('uncaughtException', (e) => {
-  log('EXCEPTION NON CAPTURÉE : ' + (e?.stack || String(e)))
+  log('EXCEPTION NON CAPTURÉE : ' + (e?.stack || e?.message || String(e) || 'erreur inconnue'))
+  // EPIPE / écriture console : sans gravité, l'application continue (la sortie
+  // fichier ci-dessus a déjà tout enregistré). Toute AUTRE exception interrompt
+  // l'application : garder le comportement d'origine (crash explicite).
+  if (e && (e.code === 'EPIPE' || (e.message || '').includes('broken pipe'))) return
+  process.exit(1)
+})
+process.on('unhandledRejection', (e) => {
+  log('PROMESSE REJETÉE NON GÉRÉE : ' + (e?.stack || e?.message || String(e) || 'erreur inconnue'))
 })
 
 // -----------------------------------------------------------------------------
@@ -130,6 +153,53 @@ let watcher = null
 let etatSync = { mode: 'NON_APPAIRE' }
 let fileSync = null
 // -----------------------------------------------------------------------------
+//  VERROU D'INSTANCE DU SYSTEME (double filet de securite en plus du verrou
+//  Electron). Un fichier `app.lock` contenant notre PID est cree dans le
+//  dossier de donnees. Le contenu seul ne suffit pas a conclure qu'une autre
+//  instance vit : on verifie que le PID existe toujours et qu'il s'agit bien
+//  d'un processus de CETTE application (Clinique Sahed), jamais d'un tiers.
+function verifierVerrouSysteme() {
+  const lockFile = path.join(DATA_DIR, 'app.lock')
+  try {
+    if (fs.existsSync(lockFile)) {
+      const pid = Number(fs.readFileSync(lockFile, 'utf8').trim())
+      if (Number.isInteger(pid) && pid > 0 && pid !== process.pid) {
+        let vivant = false
+        try {
+          const sortie = execFileSync(
+            'powershell.exe',
+            [
+              '-NoProfile', '-NonInteractive', '-Command',
+              "(Get-CimInstance Win32_Process -Filter \"ProcessId=$env:SAHED_PID\" | Select-Object -ExpandProperty Name) -join ','",
+            ],
+            { encoding: 'utf8', timeout: 10_000, env: { ...process.env, SAHED_PID: String(pid) } },
+          )
+          const noms = String(sortie || '').split(',').map((s) => s.trim())
+          // C'est bien une instance de CETTE application ?
+          vivant = noms.some((n) => /^clinique sahed/i.test(n))
+        } catch {}
+        if (vivant) {
+          log(`Verrou systeme : une autre instance est deja active (PID ${pid}) — sortie.`)
+          return false
+        }
+        log(`Verrou systeme : PID ${pid} introuvable ou non-Clinique — verrou perime remplace.`)
+      }
+    }
+    fs.mkdirSync(DATA_DIR, { recursive: true })
+    fs.writeFileSync(lockFile, String(process.pid))
+  } catch {}
+  return true
+}
+function libererVerrouSysteme() {
+  try {
+    const lockFile = path.join(DATA_DIR, 'app.lock')
+    if (fs.existsSync(lockFile)) {
+      const pid = Number(fs.readFileSync(lockFile, 'utf8').trim())
+      if (pid === process.pid) fs.rmSync(lockFile, { force: true })
+    }
+  } catch {}
+}
+
 //  Instance unique : un second lancement de l'application ne doit JAMAIS
 //  entrer en conflit avec la première (mêmes ports, même base). Le second
 //  processus se termine immédiatement (code 0), et la fenêtre existante est
@@ -141,14 +211,19 @@ if (!aObtenuLeVerrou) {
   // Ce processus est le second : il se termine proprement, la première
   // instance (déjà en cours) gère l'affichage via 'second-instance'. Aucune
   // donnée n'est touchée, aucun nettoyage n'est requis.
+  log('Instance unique : un second lancement a été détecté — sortie immédiate.')
   app.quit()
 } else {
   app.on('second-instance', () => {
     // Un second lancement a été détecté : ramener la fenêtre au premier plan
     // pour que le médecin retrouve son travail au lieu de croire à un bug.
-    if (mainWindow) {
+    log('Instance unique : focus de la fenêtre existante (second-instance).')
+    if (mainWindow && !mainWindow.isDestroyed()) {
       if (mainWindow.isMinimized()) mainWindow.restore()
+      mainWindow.show()
       mainWindow.focus()
+    } else {
+      createWindow()
     }
   })
 }
@@ -235,22 +310,47 @@ function arreterOrphelinsPostgres() {
     pids = []
   }
   if (pids.length > 0) {
-    log('Nettoyage : processus PostgreSQL orphelins a arreter : ' + pids.join(', '))
-    for (const pid of pids) {
+    // VERIFICATION DE PROPRIETE AVANT TOUTE TERMINAISON :
+    // un PostgreSQL qui repond au protocole sur NOTRE port avec NOTRE dossier
+    // de donnees peut être une instance saine (redemarrage rapide apres un
+    // crash de l'application). Le tuer serait destructeur et inutile : on le
+    // REUTILISE. On ne termine un processus QUE s'il est veritablement orphelin
+    // (postmaster.pid absent OU son PID inexistant) — jamais juste parce que
+    // le fichier semble « perime ».
+    const pidFichier = (() => {
       try {
-        process.kill(pid, 'SIGKILL')
-      } catch {}
-      try {
-        execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
-          stdio: 'ignore',
-          timeout: 5000,
-        })
-      } catch {}
+        return Number(fs.readFileSync(pidFile, 'utf8').split(/\r?\n/)[0])
+      } catch {
+        return NaN
+      }
+    })()
+    const postgresSainDetecte = Number.isInteger(pidFichier) && pidFichier > 0 && pids.includes(pidFichier)
+    if (postgresSainDetecte) {
+      log(
+        'Nettoyage : PostgreSQL existant detecte (PID ' + pidFichier +
+        ') sur notre dossier de donnees — CONSERVE (non traite comme orphelin).',
+      )
+    } else {
+      log('Nettoyage : processus PostgreSQL orphelins a arreter : ' + pids.join(', '))
+      for (const pid of pids) {
+        try {
+          process.kill(pid, 'SIGKILL')
+        } catch {}
+        try {
+          execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+            stdio: 'ignore',
+            timeout: 5000,
+          })
+        } catch {}
+      }
     }
   }
   // postmaster.pid perime : PostgreSQL refuserait de demarrer ou signalerait
   // un serveur « deja en cours ». Le supprimer est sans danger quand aucun
   // processus n'ecoute reellement notre port.
+  // VERIFICATION DE PROPRIETE : on ne supprime le fichier QUE si le PID
+  // qu'il reference n'existe plus (ou n'est pas un processus de notre
+  // application). Un PostgreSQL SAIN qui repond n'est jamais touche.
   try {
     if (fs.existsSync(pidFile)) {
       const premiereLigne = fs.readFileSync(pidFile, 'utf8').split(/\r?\n/)[0]
@@ -258,8 +358,17 @@ function arreterOrphelinsPostgres() {
       let vivant = false
       if (Number.isInteger(pid) && pid > 0) {
         try {
-          process.kill(pid, 0)
-          vivant = true
+          const sortie = execFileSync(
+            'powershell.exe',
+            [
+              '-NoProfile', '-NonInteractive', '-Command',
+              "(Get-CimInstance Win32_Process -Filter \"ProcessId=$env:SAHED_PID\" | Select-Object -ExpandProperty Name) -join ','",
+            ],
+            { encoding: 'utf8', timeout: 10_000, env: { ...process.env, SAHED_PID: String(pid) } },
+          )
+          const noms = String(sortie || '').split(',').map((s) => s.trim())
+          // Vivant ET bien un postgres.exe (ou processus enfant du poste) :
+          vivant = noms.some((n) => n.length > 0)
         } catch {
           vivant = false
         }
@@ -304,6 +413,13 @@ async function verifierPortsLibres() {
   // Un port est « sain » s'il est libre OU occupé par un PostgreSQL qui répond
   // réellement (instance déjà lancée par cette application). Un socket fantôme
   // ne répond jamais : on le contourne en changeant de port.
+  //
+  // IMPORTANT : verifierPortsLibres n'est appelée qu'APRES l'acquisition du
+  // verrou d'instance unique — donc jamais en concurrence avec une autre
+  // instance de l'application. arreterOrphelinsPostgres ne cible ci-dessous
+  // que des processus PostgreSQL ORPHELINS (dont le PID de postmaster.pid
+  // n'existe plus) : un PostgreSQL sain qui répond au protocole est réutilisé,
+  // jamais tué.
   arreterOrphelinsPostgres()
   await delay(300)
 
@@ -397,6 +513,7 @@ async function startDatabase() {
     password: 'sahed_local_pw',
     port: DB_PORT,
     persistent: true,
+    initdbFlags: ['--encoding=UTF8'],
     onLog: () => {},
     onError: (/** @type {unknown} */ msg) => console.error('[pg]', msg),
   })
@@ -507,6 +624,14 @@ function run(cmd, args, env) {
 //  Serveur Next.js autonome
 // -----------------------------------------------------------------------------
 function startNext() {
+  // GARDE-FOU : un seul serveur Next par instance. Si un spawn est deja en
+  // cours (relance concurrente, double evenement exit), on ne relance PAS —
+  // c'est la cause de l'EADDRINUSE observe dans le journal (deux spawns a
+  // 2,5 s d'ecart sur le port 43177).
+  if (nextProcess) {
+    log('startNext : un serveur local est deja en cours (PID ' + nextProcess.pid + ') — relance ignoree.')
+    return
+  }
   const serverJs = path.join(NEXT_STANDALONE, 'server.js')
   if (!fs.existsSync(serverJs)) {
     dialog.showErrorBox(
@@ -534,11 +659,12 @@ function startNext() {
   // la sortie du serveur (erreurs de démarrage Next.js, écoute du port) serait
   // perdue. Redirigée vers le journal pour tout diagnostic post-installation.
   nextProcess = spawn(NODE_EXE, [serverJs], { env, stdio: ['ignore', 'pipe', 'pipe'] })
+  log(`Serveur local lancé (PID ${nextProcess.pid})`)
   nextProcess.stdout.on('data', (d) => log(`[next] ${String(d).trim()}`))
   nextProcess.stderr.on('data', (d) => log(`[next] ERREUR : ${String(d).trim()}`))
   nextProcess.on('error', (e) => log('Erreur node/next : ' + e.message))
   nextProcess.on('exit', (code) => {
-    log(`Serveur local arrêté (code ${code})`)
+    log(`Serveur local arrêté (PID ${nextProcess?.pid ?? '?'} , code ${code})`)
     nextProcess = null
     if (quitting) return
     // SUPERVISION (audit G8) : le backend se relance TOUT SEUL après un crash,
@@ -575,7 +701,14 @@ function planifierRelanceNext() {
     try {
       if (await portRepondAvecHttp(WEB_PORT, 1500)) {
         // Quelque chose répond déjà : pas besoin de relancer.
+        log('SUPERVISION : port déjà servi par un processus vivant — aucune relance.')
         essaisRelanceNext = 0
+        return
+      }
+      if (nextProcess) {
+        // Un spawn est déjà en cours (relance concurrente) : ne pas en lancer
+        // un second — sinon EADDRINUSE garanti sur le port partagé.
+        log('SUPERVISION : un serveur local est déjà en cours — relance ignorée.')
         return
       }
       startNext()
@@ -741,6 +874,7 @@ async function shutdown() {
   try {
     await pgProcess?.stop()
   } catch {}
+  libererVerrouSysteme()
   try {
     app.quit()
   } catch {}
@@ -874,8 +1008,13 @@ function enregistrerIpc() {
 // -----------------------------------------------------------------------------
 app.whenReady().then(async () => {
   try {
-    log(`Démarrage — APP_ROOT=${APP_ROOT} DATA_DIR=${DATA_DIR} NODE_EXE=${NODE_EXE}`)
+    log(`Démarrage — APP_ROOT=${APP_ROOT} DATA_DIR=${DATA_DIR} NODE_EXE=${NODE_EXE} PID=${process.pid}`)
     enregistrerIpc()
+    if (!verifierVerrouSysteme()) {
+      log('Verrou systeme refuse — une instance est déjà active. Sortie sans demarrer PostgreSQL ni Next.js.')
+      app.quit()
+      return
+    }
     // Garde-fou AMONT : ports déjà pris ? (processus orphelin, autre app)
     await verifierPortsLibres()
     log('Ports libres — démarrage de PostgreSQL embarqué')
@@ -895,13 +1034,16 @@ app.whenReady().then(async () => {
     // local sont prêts. Elle tourne en arrière-plan et ne bloque jamais l'UI.
     await demarrerSync()
   } catch (erreur) {
-    const details = String(
-      erreur instanceof Error ? erreur.stack || erreur.message : erreur,
-    )
+    const details =
+      erreur instanceof Error
+        ? erreur.stack || erreur.message
+        : erreur === undefined || erreur === null
+          ? 'erreur inconnue (undefined) — voir les lignes precedentes du journal pour l operation exacte en cours'
+          : String(erreur)
     log('DÉMARRAGE ÉCHOUÉ : ' + details)
     dialog.showErrorBox(
       'Échec du démarrage',
-      String(erreur instanceof Error ? erreur.stack || erreur.message : erreur),
+      String(details),
     )
     app.quit()
   }

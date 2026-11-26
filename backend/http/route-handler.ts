@@ -46,12 +46,17 @@ export interface RouteContext {
   journal: JournalContext
 }
 
-/** Contexte d'audit tel qu'attendu par `journaliser` et les services. */
+/**
+ * Contexte d'audit tel qu'attendu par `journaliser` et les services.
+ * `sessionUserId` (optionnel) designe le compte clinique connecte : il sert
+ * de proprietaire par defaut a la session financiere dediee (bureau).
+ */
 export interface JournalContext {
-  userId: string | null
-  userEmail: string | null
+  userId: string
+  userEmail: string
   ipAddress: string | null
   userAgent: string | null
+  sessionUserId?: string
 }
 
 export interface RouteOptions {
@@ -171,6 +176,7 @@ export function routePrivee(
           userEmail: authUser.email,
           ipAddress,
           userAgent,
+          sessionUserId: authUser.id,
         },
       })
     } catch (error) {

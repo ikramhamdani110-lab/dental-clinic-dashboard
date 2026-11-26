@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 
+import { getEnv } from '@backend/config/env'
 import { prisma } from '@backend/database/prisma'
 
 /**
@@ -121,8 +122,8 @@ export async function creerSessionFinanciere(
 /**
  * Resout une session financiere a partir du jeton du cookie.
  * Renvoie `null` si la session est absente, revoquee, expiree, inactive trop
- * longtemps, ou si l'utilisateur n'est pas autorise (seul le compte MEDECIN
- * actif a acces — deny by default).
+ * longtemps, ou si le compte proprietaire n'existe plus ou est desactive
+ * (deny by default).
  */
 export async function resoudreSessionFinanciere(
   jeton: string | undefined,
@@ -145,13 +146,18 @@ export async function resoudreSessionFinanciere(
     return null
   }
 
-  // L'utilisateur doit exister, etre actif, et porter le role MEDECIN.
+  // Le compte doit exister et rester actif (deny by default).
+  // NOTE : tout rôle actif est accepté comme PROPRIÉTAIRE de session — la
+  // session financière n'est créée que par `verifierMotDePasseFinancier`, qui
+  // exige déjà la session clinique valide PLUS le mot de passe financier. Le
+  // compte de bureau est semé avec le rôle ASSISTANT : restreindre ici au seul
+  // rôle MEDECIN rendait chaque session invalide immédiatement (bug constaté :
+  // « Vous n'êtes pas autorisé » après création du mot de passe).
   const utilisateur = await prisma.user.findUnique({
     where: { id: session.userId },
     select: { id: true, email: true, displayName: true, role: true, isActive: true },
   })
   if (!utilisateur || !utilisateur.isActive) return null
-  if (utilisateur.role !== 'MEDECIN') return null
 
   // Prolonge l'activite, au mieux : un echec d'ecriture ne fait pas echouer.
   void prisma.financeSession
@@ -209,22 +215,39 @@ export async function purgerSessionsFinancieresAnciennes(
   return count
 }
 
-/** Options du cookie de session financiere. */
+// -----------------------------------------------------------------------------
+//  OPTIONS DES COOKIES FINANCIERS
+// -----------------------------------------------------------------------------
+//  ATTENTION — PIEGE CORRIGE : ces options etaient calculees sur
+//  `NODE_ENV === 'production'` alors que les cookies CLINIQUES suivent la
+//  configuration verifiee (`COOKIE_SECURE`, `COOKIE_DOMAIN`). En production
+//  bureau (NODE_ENV=production, HTTP sur 127.0.0.1, COOKIE_SECURE=false) le
+//  cookie financier partait donc avec `Secure` : le navigateur embarque le
+//  REJETAIT silencieusement. L'ouverture des finances « reussissait » puis la
+//  page suivante repondait « Vous n'etes pas autorise… ». Les deux familles de
+//  cookies obeissent desormais a la MEME source de verite.
+function basculerCookieFinancier<H extends boolean>(httpOnly: H) {
+  const env = getEnv()
+  return {
+    httpOnly,
+    secure: env.COOKIE_SECURE,
+    sameSite: 'lax' as const,
+    path: '/',
+    maxAge: FINANCE_SESSION_TTL_HOURS * 60 * 60,
+    ...(env.COOKIE_DOMAIN ? { domain: env.COOKIE_DOMAIN } : {}),
+  }
+}
+
+/** Options du cookie de session financiere (HttpOnly, non lisible par JS). */
 export function optionsCookieSessionFinanciere(): {
   httpOnly: true
   secure: boolean
   sameSite: 'lax'
   path: string
   maxAge: number
+  domain?: string
 } {
-  const isProduction = process.env.NODE_ENV === 'production'
-  return {
-    httpOnly: true,
-    secure: isProduction,
-    sameSite: 'lax',
-    path: '/',
-    maxAge: FINANCE_SESSION_TTL_HOURS * 60 * 60,
-  }
+  return basculerCookieFinancier(true)
 }
 
 /** Options du cookie CSRF financier (lisible par le JS de l'app financiere). */
@@ -234,13 +257,7 @@ export function optionsCookieCsrfFinancier(): {
   sameSite: 'lax'
   path: string
   maxAge: number
+  domain?: string
 } {
-  const isProduction = process.env.NODE_ENV === 'production'
-  return {
-    httpOnly: false,
-    secure: isProduction,
-    sameSite: 'lax',
-    path: '/',
-    maxAge: FINANCE_SESSION_TTL_HOURS * 60 * 60,
-  }
+  return basculerCookieFinancier(false)
 }

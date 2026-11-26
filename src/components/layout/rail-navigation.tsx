@@ -67,7 +67,10 @@ interface EntreeRail {
 const ENTREES: Array<{ href: string; cleLibelle: string; icone: NomIcone }> = [
   { href: '/patients', cleLibelle: 'navigation.patients', icone: 'patients' },
   { href: '/rendez-vous', cleLibelle: 'navigation.rendezVous', icone: 'calendrier' },
-  // Le lien « Rapports » a ete retire : la vue financiere vit sur /finances.
+  // FINANCES (bureau) : l'entrée ouvre la PORTE protégée par mot de passe
+  // financier (/finances du groupe dashboard), jamais l'espace financier
+  // directement. L'espace financier du médecin garde sa session dédiée.
+  { href: '/porte-finances', cleLibelle: 'navigation.finances', icone: 'finance' },
 ]
 
 export function RailNavigation(): React.JSX.Element {

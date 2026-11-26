@@ -276,6 +276,7 @@ export async function modifierPatient(
     data: {
       ...(donnees.nom !== undefined ? { nom: donnees.nom } : {}),
       ...(donnees.prenom !== undefined ? { prenom: donnees.prenom } : {}),
+      ...(donnees.age !== undefined ? { age: donnees.age } : {}),
       ...(donnees.dateNaissance !== undefined ? { dateNaissance: donnees.dateNaissance } : {}),
       ...(donnees.sexe !== undefined
         ? { sexe: donnees.sexe as Prisma.PatientUpdateInput['sexe'] }

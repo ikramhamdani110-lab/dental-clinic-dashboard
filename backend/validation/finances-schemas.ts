@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { problemesMotDePasse } from '@backend/auth/password-policy'
 
 /**
  * =============================================================================
@@ -101,3 +102,52 @@ export const transactionPersonnelleModificationSchema = z.object({
   titre: z.string().trim().min(1).max(120).optional(),
   note: z.string().trim().max(1000).optional(),
 })
+// -----------------------------------------------------------------------------
+//  ACCES FINANCIER LOCAL (application de bureau) — mot de passe dédié
+// -----------------------------------------------------------------------------
+/**
+ * Saisie du mot de passe financier sur le poste. Le médecin peut soit
+ * VERIFIER (mot de passe existant), soit CREER (première utilisation, aucun
+ * mot de passe par défaut n'existe), soit CHANGER (ancien + nouveau + conf.).
+ * La politique de robustesse est celle du cabinet (`problemesMotDePasse`),
+ * vérifiée côté serveur avant hachage Argon2id.
+ */
+export const accesFinancierSchema = z.object({
+  password: z
+    .string({ required_error: 'Le mot de passe financier est obligatoire.' })
+    .min(1, 'Le mot de passe financier est obligatoire.')
+    .max(200, 'Le mot de passe est trop long.'),
+})
+export const accesFinancierCreationSchema = z
+  .object({
+    nouveauMotDePasse: z
+      .string()
+      .min(1, 'Le nouveau mot de passe financier est obligatoire.')
+      .max(200, 'Le mot de passe est trop long.')
+      .refine(
+        (valeur) => problemesMotDePasse(valeur).length === 0,
+        'Le mot de passe ne respecte pas la politique de robustesse du cabinet.',
+      ),
+    confirmation: z.string(),
+  })
+  .refine((data) => data.nouveauMotDePasse === data.confirmation, {
+    message: 'Les deux mots de passe ne correspondent pas.',
+    path: ['confirmation'],
+  })
+export const accesFinancierChangementSchema = z
+  .object({
+    ancienMotDePasse: z.string().min(1, 'Le mot de passe financier actuel est obligatoire.'),
+    nouveauMotDePasse: z
+      .string()
+      .min(1, 'Le nouveau mot de passe financier est obligatoire.')
+      .max(200, 'Le mot de passe est trop long.')
+      .refine(
+        (valeur) => problemesMotDePasse(valeur).length === 0,
+        'Le mot de passe ne respecte pas la politique de robustesse du cabinet.',
+      ),
+    confirmation: z.string(),
+  })
+  .refine((data) => data.nouveauMotDePasse === data.confirmation, {
+    message: 'Les deux mots de passe ne correspondent pas.',
+    path: ['confirmation'],
+  })

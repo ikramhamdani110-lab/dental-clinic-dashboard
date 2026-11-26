@@ -62,6 +62,10 @@ const config = {
     // JAMAIS de suppression des données cliniques (AppData\Clinique Sahed)
     // à la désinstallation ou lors d'une mise à jour USB.
     deleteAppDataOnUninstall: false,
+    // Correctif ACL (voir installer.nsh) : sans « ALL APPLICATION PACKAGES »
+    // sur le dossier d'installation, le sandbox Chromium refuse de démarrer
+    // et l'application installée meurt avant d'ouvrir la moindre fenêtre.
+    include: 'desktop/installer.nsh',
   },
   // Aucune mise a jour en ligne : l'application fonctionne hors ligne.
   publish: null,

@@ -57,7 +57,7 @@ export async function appairageInteractif(urlServeur) {
       fenetre.close()
     }
     // Écouteur global Electron : filtré sur l'expéditeur ci-dessus.
-    process.on('message', () => {}) // no-op : garde le handle process vivant
+    process.on('message', () => { }) // no-op : garde le handle process vivant
 
     fenetre.webContents.on('ipc-message', surMessage)
 

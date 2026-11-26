@@ -55,6 +55,12 @@ const config = [
       'patch-anim.mjs',
       '.c-diag.mjs',
       'db-check.mjs',
+      // Projets/brouillons hors application (jamais livres) :
+      'MyPlanner-Desktop/**',
+      'sauvegardes/**',
+      'finance-test-old-broken/**',
+      '.tmp-*.mjs',
+      '.tmp-*.cjs',
     ],
   },
   ...compat.extends('next/core-web-vitals', 'next/typescript'),
@@ -96,6 +102,8 @@ const config = [
       'scripts/verifier-reconciliation-neon.mjs',
       'scripts/verifier-sql-documentation.mjs',
       'scripts/verifier-resolution-echec-patient-age.mjs',
+      // Harnais E2E executables (bases JETABLES) : rapport sur la console.
+      'scripts/e2e-desktop/**/*.mjs',
     ],
     rules: {
       'no-console': 'off',

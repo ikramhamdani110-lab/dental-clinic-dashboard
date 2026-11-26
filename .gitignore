@@ -10,6 +10,12 @@ dist/
 build/
 next-env.d.ts
 
+# Archeves de travail local (mot de passe pg, scripts de diagnostic — JAMAIS poussés)
+sauvegardes/
+finance-test-old-broken/
+.finance-test/
+scripts/e2e-desktop/derniere-*.txt
+
 # Artefacts locaux de travail (documents de developpement, fichiers temporaires)
 .local/
 

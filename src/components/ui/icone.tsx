@@ -38,6 +38,7 @@ export type NomIcone =
   | 'soleil'
   | 'lune'
   | 'langue'
+  | 'finance'
 
 /** Tracés (attribut `d`) par nom d'icone. Tous sur une grille 24x24. */
 const TRACES: Record<NomIcone, string> = {
@@ -48,6 +49,9 @@ const TRACES: Record<NomIcone, string> = {
     'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1M17 4a4 4 0 0 1 0 8M22 21v-1a6 6 0 0 0-4-5.6',
   // Calendrier.
   calendrier: 'M4 5h16v16H4zM4 9h16M8 3v4M16 3v4M8 13h3M13 13h3M8 17h3',
+  // Finance : billets (rectangle + bandeau) et piece.
+  finance:
+    'M3 7h18v10H3zM7 12a2 2 0 1 0 4 0 2 2 0 0 0-4 0M15 10h3M15 14h3',
   // Traitements : liste cochee.
   traitements: 'M9 6h11M9 12h11M9 18h11M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17',
   // Paiements : billet.

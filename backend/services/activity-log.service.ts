@@ -93,6 +93,12 @@ export const ACTIONS = {
   TRANSACTION_PERSONNELLE_CREEE: 'Transaction personnelle creee',
   TRANSACTION_PERSONNELLE_MODIFIEE: 'Transaction personnelle modifiee',
   TRANSACTION_PERSONNELLE_SUPPRIMEE: 'Transaction personnelle supprimee',
+  // Acces financier LOCAL depuis l'application de bureau (mot de passe dedie).
+  ACCES_FINANCIER_LOCAL: 'Acces finances (poste local)',
+  ACCES_FINANCIER_LOCAL_ECHOUE: 'Tentative d acces finances echouee (poste local)',
+  ACCES_FINANCIER_LOCAL_BLOQUE: 'Acces finances bloque (tentatives multiples)',
+  MOT_DE_PASSE_FINANCIER_CREE: 'Mot de passe financier cree',
+  MOT_DE_PASSE_FINANCIER_MODIFIE: 'Mot de passe financier modifie',
 } as const
 
 export type ActionJournal = (typeof ACTIONS)[keyof typeof ACTIONS]
@@ -102,6 +108,8 @@ export interface JournalContext {
   userEmail: string | null
   ipAddress?: string | null
   userAgent?: string | null
+  /** Compte clinique connecte (proprietaire par defaut de la session financiere bureau). */
+  sessionUserId?: string
 }
 
 /**

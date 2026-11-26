@@ -48,8 +48,8 @@ export async function demarrerBaseJetable() {
       password: 'sahed_test_pw',
       port,
       persistent: false,
-      onLog: () => {},
-      onError: () => {},
+      onLog: () => { },
+      onError: () => { },
     })
     await pg.initialise()
     await pg.start()
@@ -83,9 +83,9 @@ export async function arreterBaseJetable() {
   try {
     const { execFileSync } = require('node:child_process')
     execFileSync('taskkill', ['/F', '/IM', 'postgres.exe', '/FI', `WINDOWTITLE eq sah-test-${port}`], { stdio: 'ignore' })
-  } catch {}
+  } catch { }
   try {
     fs.rmSync(dossier, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 })
-  } catch {}
+  } catch { }
   delete process.env.SAHED_TEST_PG
 }
